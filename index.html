@@ -597,14 +597,12 @@ main{width:min(1180px,calc(100% - 64px));margin-top:40px}
 </head>
 <body>
 <!--
-PROVA TERCEIRO MOTOR — HTML único, sem dependências e sem publicação automática.
-CHAT: configure RESULT_WEBHOOK_URL com a URL de um endpoint intermediário que
-receba o JSON abaixo, publique o campo text no Google Chat e devolva HTTP 2xx.
-Não coloque a URL secreta chat.googleapis.com/...key=...&token=... neste arquivo
-quando ele for publicado em um repositório. Sem endpoint, o resultado continua
-funcionando e a página informa que o envio ainda não está configurado.
-O endpoint deve aceitar requisições da origem onde este HTML estiver hospedado.
-Use attemptId para evitar mensagens duplicadas em novas tentativas de envio.
+PROVA TERCEIRO MOTOR — HTML único, sem publicação automática.
+CHAT: a configuração da prova de nivelamento anterior foi reaplicada por solicitação
+do usuário. O modo direto usa POST no-cors e o formato {text: mensagem}, como antes.
+Uma resposta opaca significa encaminhamento sem confirmação de recebimento.
+Em site estático, essa configuração fica acessível no código da página. Para uso
+com intermediário, a URL dele recebe o payload completo e deve responder HTTP 2xx.
 
 LIMITES DO HTML ESTÁTICO: as respostas estão no JavaScript; eventos de foco
 não detectam IA ou outro dispositivo. A proteção registra eventos do navegador,
@@ -735,6 +733,7 @@ não comprova fraude. Não há correção ou registro central no servidor neste 
         <p id="chatStatus" class="send-status" role="status" aria-live="polite"></p>
         <div class="actions">
           <button id="downloadResult" class="btn secondary" type="button">Baixar comprovante</button>
+          <button id="backToStart" class="btn secondary" type="button">Voltar ao início</button>
           <button id="retryChat" class="btn primary hidden" type="button">Tentar enviar novamente</button>
         </div>
       </div>
@@ -745,10 +744,10 @@ não comprova fraude. Não há correção ou registro central no servidor neste 
   <div id="toast" class="toast">Resultado enviado.</div>
 
 
-  <script src="./config.js"></script>
+  <script src="./config.js?v=chat-legado-2"></script>
   <script>
-    // Única configuração de integração. Preencha com o endpoint intermediário.
-    const RESULT_WEBHOOK_URL = window.TERCEIRO_MOTOR_CONFIG?.resultWebhookUrl || "";
+    // Configuração da integração; modo direto legado ou endpoint intermediário.
+    const RESULT_WEBHOOK_URL = window.TERCEIRO_MOTOR_CONFIG?.resultWebhookUrl || "";;
     const EXAM_ID = "terceiro-motor-v1-30q";
     const STORAGE_KEY = "v4-prova-" + EXAM_ID;
     const MIN_CORRECT = 24;
@@ -756,7 +755,7 @@ não comprova fraude. Não há correção ou registro central no servidor neste 
     const state = {
       attemptId: "", user:{name:"",email:"",squad:""}, current:0,
       answers:Array(questions.length).fill(null), startedAt:null, finishedAt:null,
-      disqualified:false, disqualificationReason:"", chatSent:false
+      disqualified:false, disqualificationReason:"", chatSent:false, chatDelivery:""
     };
     const screens=Object.fromEntries(["start","policy","question","result"].map(k=>[k,document.querySelector("#screen"+k[0].toUpperCase()+k.slice(1))]));
     const navItems=[...document.querySelectorAll(".nav-item")];
@@ -823,17 +822,20 @@ não comprova fraude. Não há correção ou registro central no servidor neste 
       const status=document.querySelector("#chatStatus"),retry=document.querySelector("#retryChat");
       if(!RESULT_WEBHOOK_URL){status.textContent="Resultado calculado. O envio ao Google Chat ainda não foi configurado.";retry.classList.add("hidden");return;}
       let endpoint;try{endpoint=new URL(RESULT_WEBHOOK_URL,location.href);}catch{status.textContent="Endpoint do Google Chat inválido.";return;}
-      if(endpoint.hostname==="chat.googleapis.com"){status.textContent="Configure um endpoint intermediário para proteger a chave do Google Chat.";return;}
-      sending=true;retry.disabled=true;status.textContent="Enviando resultado ao Google Chat...";
+      const directChat=endpoint.hostname==="chat.googleapis.com";
+      sending=true;retry.disabled=true;document.querySelector("#backToStart").disabled=true;status.textContent="Enviando resultado ao Google Chat...";
       const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
       try{
-        const response=await fetch(endpoint.href,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(buildResultPayload(calculateResult())),signal:controller.signal});
-        if(!response.ok)throw new Error("HTTP "+response.status);
-        state.chatSent=true;saveState();status.textContent="Resultado enviado ao Google Chat.";retry.classList.add("hidden");showToast("Resultado enviado ao chat.");
+        const result=calculateResult();
+        const response=await fetch(endpoint.href,{method:"POST",mode:directChat?"no-cors":"cors",headers:{"Content-Type":directChat?"text/plain;charset=UTF-8":"application/json"},body:JSON.stringify(directChat?{text:buildResultMessage(result)}:buildResultPayload(result)),signal:controller.signal,keepalive:true});
+        if(response.type!=="opaque"&&!response.ok)throw new Error("HTTP "+response.status);
+        state.chatSent=true;state.chatDelivery=response.type==="opaque"?"unconfirmed":"confirmed";saveState();
+        status.textContent=state.chatDelivery==="confirmed"?"Resultado enviado ao Google Chat.":"Resultado encaminhado ao Google Chat. Neste modo, o navegador não permite confirmar o recebimento.";
+        retry.classList.add("hidden");showToast(state.chatDelivery==="confirmed"?"Resultado enviado ao chat.":"Resultado encaminhado ao chat.");
       }catch{
         status.textContent="Não foi possível confirmar o envio ao Google Chat. Sua nota foi preservada; tente novamente ou baixe o comprovante.";
         retry.classList.remove("hidden");
-      }finally{clearTimeout(timeout);sending=false;retry.disabled=false;}
+      }finally{clearTimeout(timeout);sending=false;retry.disabled=false;document.querySelector("#backToStart").disabled=false;}
     }
     function renderOdair(r){
       const reaction=document.querySelector("#resultReaction"),portrait=document.querySelector("#odairPortrait");
@@ -860,7 +862,7 @@ não comprova fraude. Não há correção ou registro central no servidor neste 
       document.querySelector("#metricScore").textContent=r.score.toLocaleString("pt-BR");
       document.querySelector("#metricStatus").textContent=label;
       showScreen("result");updateProgress();
-      if(state.chatSent)document.querySelector("#chatStatus").textContent="Resultado enviado ao Google Chat.";
+      if(state.chatSent)document.querySelector("#chatStatus").textContent=state.chatDelivery==="unconfirmed"?"Resultado encaminhado ao Google Chat. Neste modo, o navegador não permite confirmar o recebimento.":"Resultado enviado ao Google Chat.";
       else if(send)sendResultToChat();
       document.querySelector("#resultTitle").setAttribute("tabindex","-1");document.querySelector("#resultTitle").focus({preventScroll:true});
     }
@@ -893,7 +895,8 @@ não comprova fraude. Não há correção ou registro central no servidor neste 
       finishExam("A página foi fechada, recarregada ou abandonada durante a prova.",false);
       if(RESULT_WEBHOOK_URL){try{
         const endpoint=new URL(RESULT_WEBHOOK_URL,location.href);
-        if(endpoint.hostname!=="chat.googleapis.com")navigator.sendBeacon(endpoint.href,new Blob([JSON.stringify(buildResultPayload(calculateResult()))],{type:"application/json"}));
+        const directChat=endpoint.hostname==="chat.googleapis.com",result=calculateResult();
+        navigator.sendBeacon(endpoint.href,new Blob([JSON.stringify(directChat?{text:buildResultMessage(result)}:buildResultPayload(result))],{type:directChat?"text/plain;charset=UTF-8":"application/json"}));
       }catch{}}
     });
     for(const event of ["copy","cut","paste","contextmenu","dragstart"]){document.addEventListener(event,e=>{if(examIsActive()){e.preventDefault();showToast("Esta ação está bloqueada durante a prova.");}});}
@@ -904,6 +907,26 @@ não comprova fraude. Não há correção ou registro central no servidor neste 
       if(e.key==="F5"||(mod&&key==="r")){e.preventDefault();disqualifyForExit("Tentativa de recarregar a página durante a prova.");}
     });
     document.querySelector("#retryChat").addEventListener("click",()=>sendResultToChat());
+    document.querySelector("#backToStart").addEventListener("click",()=>{
+      if(!state.finishedAt||sending)return;
+      try{localStorage.removeItem(STORAGE_KEY);}catch{}
+      Object.assign(state,{
+        attemptId:"",user:{name:"",email:"",squad:""},current:0,
+        answers:Array(questions.length).fill(null),startedAt:null,finishedAt:null,
+        disqualified:false,disqualificationReason:"",chatSent:false,chatDelivery:""
+      });
+      finishing=false;
+      for(const id of ["name","email","squad"])document.querySelector("#"+id).value="";
+      document.querySelector("#policyAccepted").checked=false;
+      document.querySelector("#startExam").disabled=true;
+      document.querySelector("#retryChat").classList.add("hidden");
+      document.querySelector("#chatStatus").textContent="";
+      document.querySelector("#confettiStage").replaceChildren();
+      document.querySelector("#toast").classList.remove("show");
+      showScreen("start");updateProgress();
+      window.scrollTo({top:0,behavior:"instant"});
+      document.querySelector("#name").focus({preventScroll:true});
+    });
     document.querySelector("#downloadResult").addEventListener("click",()=>{
       if(!state.finishedAt)return;
       const url=URL.createObjectURL(new Blob([JSON.stringify(buildResultPayload(calculateResult()),null,2)],{type:"application/json;charset=utf-8"}));
