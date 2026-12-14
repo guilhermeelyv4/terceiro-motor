@@ -1,6 +1,4 @@
-// Configuração pública da prova. Nunca coloque a chave do Google Chat aqui.
-// Sem endpoint, nota, aprovação, animações e anticola continuam funcionando.
+// Mesmo destino da prova de nivelamento anterior, conforme solicitado.
 window.TERCEIRO_MOTOR_CONFIG = Object.freeze({
-  resultWebhookUrl: ""
-  // Exemplo após configurar a integração: "https://seu-worker.workers.dev"
+  resultWebhookUrl: "https://chat.googleapis.com/v1/spaces/AAQAQIOG0PE/messages?key=AIzaSyDdI0hCZtE6vySjMm-WEfRq3CPzqKqqsHI&token=J-FW8TApx4jEvUGJSN9N3L2REDODIk5smiMnAS6MPl4"
 });
